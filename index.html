@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>青蛙过河打字游戏</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Microsoft YaHei',sans-serif;background:#1B5E20;min-height:100vh;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#game-container{max-width:600px;margin:0 auto;height:100vh;display:flex;flex-direction:column;position:relative}
+#top-bar{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;background:linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,.3));color:#fff;font-size:18px;z-index:10}
+.lives{color:#FF6B6B;font-size:18px;letter-spacing:2px}
+canvas{flex:1;display:block;width:100%}
+#input-area{padding:6px 6px 10px;background:linear-gradient(0deg,rgba(0,0,0,.7),rgba(0,0,0,.4));z-index:10}
+#target-display{text-align:center;color:#B0BEC5;font-size:16px;margin-bottom:4px;min-height:24px}
+#target-letter{font-size:44px;color:#FFD54F;font-weight:bold;text-shadow:0 0 15px rgba(255,213,79,.6);vertical-align:middle}
+#keyboard{display:flex;flex-direction:column;align-items:center;gap:3px}
+.kb-row{display:flex;justify-content:center;gap:3px}
+.key-btn{min-width:26px;height:36px;padding:0 4px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:5px;color:#fff;font-size:15px;font-weight:bold;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .08s}
+.key-btn:active,.key-btn.pressed{background:#FF6F00;border-color:#FF6F00;transform:scale(.88)}
+.key-btn.correct{background:#4CAF50;border-color:#4CAF50}
+.key-btn.wrong{background:#E53935;border-color:#E53935}
+#start-screen,#end-screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:50;color:#fff;text-align:center;padding:24px}
+.frog-title{font-size:72px;margin-bottom:8px;animation:bounce 1s ease-in-out infinite}
+@keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-15px)}}
+h1{font-size:32px;margin-bottom:12px}
+h2{font-size:28px;margin-bottom:16px}
+p{font-size:15px;line-height:1.8;margin-bottom:24px;color:#B0BEC5}
+.stats{font-size:18px;line-height:2.2;margin-bottom:24px}
+.btn{padding:14px 48px;font-size:20px;font-weight:bold;border:none;border-radius:30px;cursor:pointer;transition:transform .15s}
+.btn:active{transform:scale(.93)}
+.btn-start{background:linear-gradient(135deg,#4CAF50,#2E7D32);color:#fff;box-shadow:0 4px 15px rgba(46,125,50,.6)}
+.btn-restart{background:linear-gradient(135deg,#FF9800,#F57C00);color:#fff;box-shadow:0 4px 15px rgba(245,124,0,.6)}
+.difficulty-select{display:flex;gap:10px;margin-bottom:24px}
+.diff-btn{padding:10px 18px;border:2px solid rgba(255,255,255,.3);border-radius:12px;background:0;color:#fff;font-size:15px;cursor:pointer;transition:all .2s}
+.diff-btn.active{background:#4CAF50;border-color:#4CAF50}
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="top-bar">
+    <span>🏆 <span id="score">0</span></span>
+    <span>📖 第<span id="level">1</span>关</span>
+    <span class="lives" id="lives">❤️❤️❤️</span>
+  </div>
+  <canvas id="game-canvas"></canvas>
+  <div id="input-area">
+    <div id="target-display">按 <span id="target-letter">?</span> 跳！</div>
+    <div id="keyboard"></div>
+  </div>
+  <div id="start-screen">
+    <div class="frog-title">🐸</div>
+    <h1>青蛙过河打字</h1>
+    <p>小青蛙要跳过小河找妈妈！<br>看准字母，快速按键，<br>帮青蛙跳上荷叶过河吧！</p>
+    <div class="difficulty-select">
+      <button class="diff-btn active" data-diff="easy">🌱 入门</button>
+      <button class="diff-btn" data-diff="normal">🌿 进阶</button>
+      <button class="diff-btn" data-diff="hard">🌲 挑战</button>
+    </div>
+    <button class="btn btn-start" onclick="startGame()">开始游戏</button>
+  </div>
+  <div id="end-screen" style="display:none">
+    <h2>🐸 游戏结束</h2>
+    <div class="stats">得分：<span id="final-score">0</span><br>过河次数：<span id="final-crossings">0</span><br>最高连击：<span id="final-combo">0</span></div>
+    <button class="btn btn-restart" onclick="restartGame()">再来一局</button>
+  </div>
+</div>
+
+<script>
+// ===== 工具函数 =====
+function $(id) { return document.getElementById(id); }
+
+// ===== 音效 =====
+var audioCtx = null;
+function initAudio() {
+    if (!audioCtx) {
+        try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {}
+    }
+}
+function playSound(type) {
+    if (!audioCtx) return;
+    try {
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        var t = audioCtx.currentTime;
+        switch(type) {
+            case 'jump':
+                osc.frequency.setValueAtTime(400, t);
+                osc.frequency.exponentialRampToValueAtTime(800, t + 0.1);
+                gain.gain.setValueAtTime(0.12, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+                osc.start(t); osc.stop(t + 0.15); break;
+            case 'correct':
+                osc.frequency.setValueAtTime(523, t);
+                osc.frequency.setValueAtTime(659, t + 0.08);
+                gain.gain.setValueAtTime(0.12, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.2);
+                osc.start(t); osc.stop(t + 0.2); break;
+            case 'wrong':
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(200, t);
+                osc.frequency.exponentialRampToValueAtTime(100, t + 0.2);
+                gain.gain.setValueAtTime(0.08, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+                osc.start(t); osc.stop(t + 0.25); break;
+            case 'splash':
+                osc.frequency.setValueAtTime(300, t);
+                osc.frequency.exponentialRampToValueAtTime(80, t + 0.3);
+                gain.gain.setValueAtTime(0.1, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.35);
+                osc.start(t); osc.stop(t + 0.35); break;
+            case 'win':
+                osc.frequency.setValueAtTime(523, t);
+                osc.frequency.setValueAtTime(659, t + 0.1);
+                osc.frequency.setValueAtTime(784, t + 0.2);
+                osc.frequency.setValueAtTime(1047, t + 0.3);
+                gain.gain.setValueAtTime(0.12, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.5);
+                osc.start(t); osc.stop(t + 0.5); break;
+        }
+    } catch(e) {}
+}
+
+// ===== 关卡配置 =====
+var LEVELS = {
+    easy:   { rows:3, ppr:[2,3,2], spd:[0.6,0.8,0.7], chars:'ASDFJKLH',     pw:[110,90,110] },
+    normal: { rows:4, ppr:[3,2,3,2], spd:[0.8,1.0,0.9,1.1], chars:'ASDFGHJKLQWER', pw:[90,80,90,80] },
+    hard:   { rows:5, ppr:[3,2,3,2,3], spd:[1.0,1.2,1.1,1.3,1.4], chars:'ABCDEFGHIJKLMNOPQRSTUVWXYZ', pw:[85,75,85,75,80] }
+};
+
+// ===== 统一Y坐标函数 =====
+// row=-1: 底部草地上, row=0..rows-1: 河道, row=rows: 顶部草地
+// 画面坐标系：y=0在顶部, y=H在底部
+// 底部草地: y = H - grassH ~ H
+// row=0(最下面一条河): y 略低于底部草地
+// row越大越往上
+// 顶部草地: y = 0 ~ grassH
+function rowToY(row) {
+    if (row < 0) return G.H - G.grassH * 0.5;           // 底部草地中间
+    if (row >= LEVELS[G.diff].rows) return G.grassH * 0.5; // 顶部草地中间
+    // row=0最下面的河道, row增大往上
+    return G.H - G.grassH - row * G.laneH - G.laneH * 0.35;
+}
+
+// 平台绘制Y坐标（平台顶部）
+function platformDrawY(row) {
+    return G.H - G.grassH - row * G.laneH - G.laneH * 0.75;
+}
+
+// ===== 游戏状态 =====
+var G = {
+    state:'menu', diff:'easy',
+    score:0, lives:3, level:1, crossings:0, combo:0, maxCombo:0,
+    targetChar:'', targetPlatform:null,  // 记住目标平台
+    platforms:[], particles:[], texts:[],
+    frogX:0, frogY:0, frogRow:-1,
+    frogJumping:false, frogJumpT:0,
+    jumpFromX:0, jumpFromY:0, jumpToX:0, jumpToY:0, jumpDur:0.35,
+    frogFacingRight:true,
+    frogDrawY:0, frogDead:false, frogDeadTimer:0,
+    onPlatform:null, time:0, waterOff:0,
+    W:0, H:0, grassH:0, laneH:0
+};
+
+var canvas, ctx;
+
+// ===== 初始化 =====
+function init() {
+    canvas = $('game-canvas');
+    ctx = canvas.getContext('2d');
+    initKeyboard();
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    document.addEventListener('keydown', function(e) {
+        initAudio();
+        if (G.state === 'menu' && e.key === 'Enter') { startGame(); return; }
+        if (G.state === 'gameover' && e.key === 'Enter') { restartGame(); return; }
+        var ch = e.key.toUpperCase();
+        if (/^[A-Z]$/.test(ch)) pressKey(ch);
+    });
+    requestAnimationFrame(loop);
+}
+
+function resizeCanvas() {
+    var r = canvas.getBoundingClientRect();
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = r.width * dpr;
+    canvas.height = r.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    G.W = r.width;
+    G.H = r.height;
+}
+
+// ===== 虚拟键盘 =====
+function initKeyboard() {
+    var kb = $('keyboard');
+    var rows = ['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
+    var html = '';
+    for (var r = 0; r < rows.length; r++) {
+        html += '<div class="kb-row">';
+        for (var c = 0; c < rows[r].length; c++) {
+            var ch = rows[r][c];
+            html += '<div class="key-btn" data-key="' + ch + '" ontouchstart="pressKey(\'' + ch + '\');event.preventDefault();" onmousedown="pressKey(\'' + ch + '\');event.preventDefault();">' + ch + '</div>';
+        }
+        html += '</div>';
+    }
+    kb.innerHTML = html;
+}
+
+// ===== 按键 =====
+function pressKey(ch) {
+    initAudio();
+    if (G.state !== 'playing') return;
+    if (G.frogJumping) return;
+    ch = ch.toUpperCase();
+    
+    var btn = document.querySelector('.key-btn[data-key="' + ch + '"]');
+    if (btn) { btn.classList.add('pressed'); setTimeout(function(){ btn.classList.remove('pressed'); }, 120); }
+
+    if (ch === G.targetChar) {
+        if (btn) { btn.classList.add('correct'); setTimeout(function(){ btn.classList.remove('correct'); }, 250); }
+        playSound('correct');
+        startJump();
+    } else {
+        if (btn) { btn.classList.add('wrong'); setTimeout(function(){ btn.classList.remove('wrong'); }, 250); }
+        playSound('wrong');
+        G.combo = 0;
+        canvas.style.transform = 'translateX(4px)';
+        setTimeout(function(){ canvas.style.transform = 'translateX(-4px)'; }, 50);
+        setTimeout(function(){ canvas.style.transform = ''; }, 100);
+    }
+}
+
+// ===== 开始游戏 =====
+function startGame() {
+    initAudio();
+    G.state = 'playing';
+    G.score = 0; G.lives = 3; G.level = 1;
+    G.crossings = 0; G.combo = 0; G.maxCombo = 0;
+    G.particles = []; G.texts = [];
+    updateUI();
+    $('start-screen').style.display = 'none';
+    $('end-screen').style.display = 'none';
+    setupLevel();
+}
+
+function restartGame() {
+    $('end-screen').style.display = 'none';
+    startGame();
+}
+
+// ===== 关卡设置 =====
+function setupLevel() {
+    var cfg = LEVELS[G.diff];
+    G.platforms = [];
+    G.grassH = G.H * 0.09;
+    G.laneH = (G.H - G.grassH * 2) / cfg.rows;
+    
+    for (var row = 0; row < cfg.rows; row++) {
+        var count = cfg.ppr[row];
+        var pw = cfg.pw[row];
+        var spacing = (G.W - count * pw) / (count + 1);
+        var dir = row % 2 === 0 ? 1 : -1;
+        
+        for (var i = 0; i < count; i++) {
+            var ch = cfg.chars[Math.floor(Math.random() * cfg.chars.length)];
+            var x = spacing + i * (pw + spacing);
+            G.platforms.push({
+                row:row, x:x, width:pw, char:ch,
+                speed: cfg.spd[row] * dir, direction:dir,
+                isLily: Math.random() < 0.45
+            });
+        }
+    }
+    
+    G.frogRow = -1;
+    G.frogX = G.W / 2;
+    G.frogY = rowToY(-1);
+    G.frogDrawY = G.frogY;
+    G.frogJumping = false;
+    G.onPlatform = null;
+    G.frogDead = false;
+    pickTarget();
+}
+
+// ===== 青蛙跳跃 =====
+function startJump() {
+    var cfg = LEVELS[G.diff];
+    G.jumpFromX = G.frogX;
+    G.jumpFromY = G.frogY;
+    G.frogRow++;
+    G.frogJumping = true;
+    G.frogJumpT = 0;
+    G.onPlatform = null;
+    playSound('jump');
+    
+    if (G.frogRow >= cfg.rows) {
+        // 跳到对岸（顶部草地）
+        G.jumpToX = G.frogX;
+        G.jumpToY = rowToY(cfg.rows);
+    } else {
+        // 跳到目标平台上（就是pickTarget选的那个平台）
+        if (G.targetPlatform) {
+            G.jumpToX = G.targetPlatform.x + G.targetPlatform.width / 2;
+        } else {
+            G.jumpToX = G.frogX;
+        }
+        G.jumpToY = rowToY(G.frogRow);
+    }
+    
+    // 记录青蛙朝向
+    if (G.jumpToX > G.jumpFromX + 5) G.frogFacingRight = true;
+    else if (G.jumpToX < G.jumpFromX - 5) G.frogFacingRight = false;
+}
+
+function updateJump(dt) {
+    if (!G.frogJumping) return;
+    G.frogJumpT += dt;
+    var t = Math.min(G.frogJumpT / G.jumpDur, 1);
+    
+    // 跳跃中跟踪目标平台的移动
+    if (G.targetPlatform && G.frogRow < LEVELS[G.diff].rows) {
+        G.jumpToX = G.targetPlatform.x + G.targetPlatform.width / 2;
+    }
+    
+    // ease
+    var e = t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t+2, 2)/2;
+    G.frogX = G.jumpFromX + (G.jumpToX - G.jumpFromX) * e;
+    G.frogY = G.jumpFromY + (G.jumpToY - G.jumpFromY) * e;
+    
+    // 抛物线弧度
+    var arcH = 55;
+    G.frogDrawY = G.frogY - arcH * 4 * t * (1 - t);
+    
+    if (t >= 1) {
+        G.frogJumping = false;
+        G.frogDrawY = G.frogY;
+        onLand();
+    }
+}
+
+function onLand() {
+    var cfg = LEVELS[G.diff];
+    
+    if (G.frogRow >= cfg.rows) {
+        // 到达终点！
+        G.crossings++; G.score += 50; G.combo++;
+        if (G.combo > G.maxCombo) G.maxCombo = G.combo;
+        playSound('win');
+        spawnParticles(G.frogX, G.frogY, '#FFD54F', 15);
+        spawnParticles(G.frogX, G.frogY, '#4CAF50', 10);
+        addText('过河成功! +50', G.frogX, G.frogY - 30, '#FFD54F');
+        G.level++;
+        updateUI();
+        setTimeout(function() {
+            setupLevel();
+        }, 1000);
+        return;
+    }
+    
+    // 按对了字母跳过来的，直接落在目标平台上
+    var landed = false;
+    if (G.targetPlatform && G.targetPlatform.row === G.frogRow) {
+        landed = true;
+        G.onPlatform = G.targetPlatform;
+        // 确保青蛙位置在平台上
+        G.frogX = G.targetPlatform.x + G.targetPlatform.width / 2;
+    }
+    
+    if (landed) {
+        G.combo++;
+        if (G.combo > G.maxCombo) G.maxCombo = G.combo;
+        var pts = 10 + Math.floor(G.combo / 3) * 5;
+        G.score += pts;
+        addText('+' + pts, G.frogX, G.frogY - 20, '#FFD54F');
+        if (G.combo >= 3) addText(G.combo + '连击!', G.frogX + 25, G.frogY - 40, '#FF6F00');
+        spawnParticles(G.frogX, G.frogY, '#81C784', 5);
+        pickTarget();
+        updateUI();
+    } else {
+        frogFall();
+    }
+}
+
+function frogFall() {
+    G.lives--; G.combo = 0;
+    playSound('splash');
+    spawnParticles(G.frogX, G.frogY, '#42A5F5', 12);
+    G.frogDead = true; G.frogDeadTimer = 0.8;
+    updateUI();
+    if (G.lives <= 0) setTimeout(gameOver, 600);
+}
+
+// ===== 选择目标 =====
+// 选下一行中某个平台的字母，并记住该平台
+function pickTarget() {
+    var cfg = LEVELS[G.diff];
+    var nextRow = G.frogRow + 1;
+    
+    if (nextRow >= cfg.rows) {
+        G.targetChar = cfg.chars[Math.floor(Math.random() * cfg.chars.length)];
+        G.targetPlatform = null;
+    } else {
+        // 只从屏幕上完整可见的平台中选（至少80%在画面内）
+        var next = [];
+        for (var i = 0; i < G.platforms.length; i++) {
+            var p = G.platforms[i];
+            if (p.row === nextRow && p.x > -p.width * 0.2 && p.x + p.width < G.W + p.width * 0.2) {
+                next.push(p);
+            }
+        }
+        if (next.length > 0) {
+            var chosen = next[Math.floor(Math.random() * next.length)];
+            G.targetChar = chosen.char;
+            G.targetPlatform = chosen;
+        } else {
+            // 所有平台都在边缘，等一下再选
+            G.targetChar = '?';
+            G.targetPlatform = null;
+            setTimeout(function() { pickTarget(); }, 200);
+        }
+    }
+    $('target-letter').textContent = G.targetChar;
+}
+
+// ===== 粒子 =====
+function spawnParticles(x, y, color, count) {
+    for (var i = 0; i < count; i++) {
+        var angle = Math.random() * Math.PI * 2;
+        var speed = 40 + Math.random() * 80;
+        G.particles.push({
+            x:x, y:y, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed - 30,
+            life:0.5+Math.random()*0.3, maxLife:0.5+Math.random()*0.3,
+            color:color, size:3+Math.random()*4
+        });
+    }
+}
+function updateParticles(dt) {
+    for (var i = G.particles.length - 1; i >= 0; i--) {
+        var p = G.particles[i];
+        p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 150*dt; p.life -= dt;
+        if (p.life <= 0) G.particles.splice(i, 1);
+    }
+}
+
+// ===== 飘字 =====
+function addText(txt, x, y, color) {
+    G.texts.push({txt:txt, x:x, y:y, life:1.0, color:color});
+}
+function updateTexts(dt) {
+    for (var i = G.texts.length - 1; i >= 0; i--) {
+        G.texts[i].y -= 40*dt; G.texts[i].life -= dt;
+        if (G.texts[i].life <= 0) G.texts.splice(i, 1);
+    }
+}
+
+// ===== 绘制 =====
+function draw() {
+    var w = G.W, h = G.H, cfg = LEVELS[G.diff];
+    ctx.clearRect(0, 0, w, h);
+    
+    // 河水
+    var wg = ctx.createLinearGradient(0,0,0,h);
+    wg.addColorStop(0,'#1565C0'); wg.addColorStop(1,'#0D47A1');
+    ctx.fillStyle = wg; ctx.fillRect(0,0,w,h);
+    
+    // 水波纹
+    G.waterOff += 0.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
+    for (var lane = 0; lane < cfg.rows; lane++) {
+        var laneY = h - G.grassH - lane * G.laneH;
+        for (var i = 0; i < 6; i++) {
+            ctx.beginPath();
+            var by = laneY - G.laneH*0.3 - i*8;
+            for (var x = 0; x < w; x += 3) {
+                var yy = by + Math.sin((x + G.waterOff + i*30)*0.03)*3;
+                if (x === 0) ctx.moveTo(x,yy); else ctx.lineTo(x,yy);
+            }
+            ctx.stroke();
+        }
+    }
+    
+    // 底部草地（起点）
+    drawGrass(0, h - G.grassH, w, G.grassH, '起点 🐸');
+    // 顶部草地（对岸）
+    drawGrass(0, 0, w, G.grassH, '🏠 对岸');
+    
+    // 如果下一跳是对岸，在对岸显示目标字母
+    var cfg2 = LEVELS[G.diff];
+    if (G.frogRow + 1 >= cfg2.rows && G.targetChar && G.targetChar !== '?') {
+        var blink = Math.sin(G.time * 5) * 0.3 + 0.7;
+        ctx.save();
+        ctx.globalAlpha = blink;
+        ctx.font = 'bold 36px "Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.shadowColor = '#FFD54F'; ctx.shadowBlur = 15;
+        ctx.fillStyle = '#FFD54F';
+        ctx.fillText(G.targetChar, w/2, G.grassH * 0.5);
+        ctx.shadowBlur = 0;
+        ctx.restore();
+    }
+    
+    // 平台
+    for (var i = 0; i < G.platforms.length; i++) {
+        var p = G.platforms[i];
+        var py = platformDrawY(p.row);
+        var ph = G.laneH * 0.45;
+        
+        if (p.isLily) {
+            // 荷叶
+            ctx.beginPath();
+            ctx.ellipse(p.x + p.width/2, py + ph/2, p.width/2, ph/2, 0, 0, Math.PI*2);
+            var lg = ctx.createRadialGradient(p.x+p.width/2, py+ph/2, 0, p.x+p.width/2, py+ph/2, p.width/2);
+            lg.addColorStop(0,'#66BB6A'); lg.addColorStop(1,'#2E7D32');
+            ctx.fillStyle = lg; ctx.fill();
+            ctx.strokeStyle = '#1B5E20'; ctx.lineWidth = 2; ctx.stroke();
+            // 叶脉
+            ctx.strokeStyle = 'rgba(27,94,32,0.3)'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(p.x+p.width/2, py+4); ctx.lineTo(p.x+p.width/2, py+ph-4); ctx.stroke();
+            // 缺口
+            ctx.fillStyle = '#1565C0';
+            ctx.beginPath(); ctx.moveTo(p.x+p.width/2, py+ph/2);
+            ctx.lineTo(p.x+p.width/2-8, py+2); ctx.lineTo(p.x+p.width/2+8, py+2);
+            ctx.closePath(); ctx.fill();
+        } else {
+            // 木头
+            var logG = ctx.createLinearGradient(p.x, py, p.x, py+ph);
+            logG.addColorStop(0,'#A1887F'); logG.addColorStop(0.3,'#8D6E63'); logG.addColorStop(1,'#5D4037');
+            ctx.fillStyle = logG;
+            roundRect(p.x, py, p.width, ph, ph/2); ctx.fill();
+            ctx.strokeStyle = '#4E342E'; ctx.lineWidth = 1.5; ctx.stroke();
+            // 木纹
+            ctx.strokeStyle = 'rgba(62,39,25,0.2)'; ctx.lineWidth = 1;
+            for (var j = 0; j < 3; j++) {
+                var lx = p.x + p.width*(0.25+j*0.25);
+                ctx.beginPath(); ctx.moveTo(lx, py+4); ctx.lineTo(lx, py+ph-4); ctx.stroke();
+            }
+            // 年轮
+            ctx.strokeStyle = 'rgba(62,39,25,0.3)'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.arc(p.x+ph/2, py+ph/2, ph/3, 0, Math.PI*2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(p.x+p.width-ph/2, py+ph/2, ph/3, 0, Math.PI*2); ctx.stroke();
+        }
+        
+        // 字母
+        var isTarget = (p === G.targetPlatform);
+        ctx.font = 'bold ' + (isTarget?30:24) + 'px "Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        if (isTarget) {
+            // 目标字母：白底金色大字，超级醒目
+            ctx.fillStyle = 'rgba(0,0,0,0.5)';
+            ctx.beginPath(); ctx.arc(p.x+p.width/2, py+ph/2, 18, 0, Math.PI*2); ctx.fill();
+            ctx.shadowColor = '#FFD54F'; ctx.shadowBlur = 15;
+            ctx.fillStyle = '#FFD54F';
+            ctx.font = 'bold 30px "Microsoft YaHei",sans-serif';
+        } else {
+            ctx.shadowBlur = 0;
+            // 非目标字母也加个暗底
+            ctx.fillStyle = 'rgba(0,0,0,0.3)';
+            ctx.beginPath(); ctx.arc(p.x+p.width/2, py+ph/2, 14, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+        }
+        ctx.fillText(p.char, p.x+p.width/2, py+ph/2);
+        ctx.shadowBlur = 0;
+    }
+    
+    // 目标平台闪烁箭头
+    if (G.targetPlatform && !G.frogJumping) {
+        var tp = G.targetPlatform;
+        var tpy = platformDrawY(tp.row) + G.laneH * 0.45 / 2;
+        var tpx = tp.x + tp.width / 2;
+        var blink = Math.sin(G.time * 6) * 0.5 + 0.5;
+        ctx.save();
+        ctx.globalAlpha = 0.5 + blink * 0.5;
+        ctx.fillStyle = '#FFD54F';
+        ctx.beginPath();
+        ctx.moveTo(tpx, tpy - 25);
+        ctx.lineTo(tpx - 10, tpy - 38);
+        ctx.lineTo(tpx + 10, tpy - 38);
+        ctx.closePath();
+        ctx.fill();
+        // 发光圈
+        ctx.strokeStyle = 'rgba(255,213,79,' + (0.3 + blink * 0.4) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(tpx, tpy, tp.width / 2 + 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+    
+    // 青蛙
+    if (!G.frogDead) drawFrog();
+    
+    // 粒子
+    for (var i = 0; i < G.particles.length; i++) {
+        var p = G.particles[i];
+        var alpha = p.life / p.maxLife;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size*alpha, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    
+    // 飘字
+    for (var i = 0; i < G.texts.length; i++) {
+        var t = G.texts[i];
+        ctx.globalAlpha = t.life;
+        ctx.font = 'bold 18px "Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = t.color;
+        ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 4;
+        ctx.fillText(t.txt, t.x, t.y);
+        ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawGrass(x, y, w, h, label) {
+    var gg = ctx.createLinearGradient(x,y,x,y+h);
+    gg.addColorStop(0,'#4CAF50'); gg.addColorStop(1,'#2E7D32');
+    ctx.fillStyle = gg; ctx.fillRect(x,y,w,h);
+    // 草叶
+    ctx.strokeStyle = '#388E3C'; ctx.lineWidth = 1.5;
+    for (var i = 0; i < w; i += 10) {
+        var bx = i + Math.sin(i*0.3)*3;
+        var tip = (y===0 ? h+6 : y+h-6) + Math.sin(G.time*3+i*0.1)*2;
+        ctx.beginPath(); ctx.moveTo(bx, y===0?h:y+h);
+        ctx.quadraticCurveTo(bx+3, tip+3, bx+2, tip); ctx.stroke();
+    }
+    if (label) {
+        ctx.font = '14px "Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.fillText(label, w/2, y===0 ? h-8 : y+16);
+    }
+}
+
+function drawFrog() {
+    var dx = G.frogX;
+    var dy = G.frogJumping ? G.frogDrawY : G.frogY;
+    var s = 20;
+    
+    ctx.save();
+    ctx.translate(dx, dy);
+    
+    // 根据朝向翻转
+    if (!G.frogFacingRight) {
+        ctx.scale(-1, 1);
+    }
+    
+    // 跳跃时旋转+拉伸
+    if (G.frogJumping) {
+        var t = Math.min(G.frogJumpT / G.jumpDur, 1);
+        ctx.rotate(-t * 0.35);
+        var sq = 1 + Math.sin(t*Math.PI)*0.25;
+        ctx.scale(1/sq, sq);
+    }
+    
+    // 阴影
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath(); ctx.ellipse(0, s*0.4, s*0.7, 4, 0, 0, Math.PI*2); ctx.fill();
+    
+    // 后腿
+    if (G.frogJumping) {
+        ctx.strokeStyle = '#43A047'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-s*0.5,s*0.3); ctx.lineTo(-s*0.9,s*0.9); ctx.lineTo(-s*0.6,s*0.95); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(s*0.5,s*0.3); ctx.lineTo(s*0.9,s*0.9); ctx.lineTo(s*0.6,s*0.95); ctx.stroke();
+    } else {
+        ctx.fillStyle = '#43A047';
+        ctx.beginPath(); ctx.ellipse(-s*0.5, s*0.45, 8, 5, -0.3, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(s*0.5, s*0.45, 8, 5, 0.3, 0, Math.PI*2); ctx.fill();
+    }
+    
+    // 身体
+    var bg = ctx.createRadialGradient(-3,-3,0,0,0,s);
+    bg.addColorStop(0,'#66BB6A'); bg.addColorStop(0.7,'#43A047'); bg.addColorStop(1,'#2E7D32');
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.ellipse(0,0,s*0.85,s*0.7,0,0,Math.PI*2); ctx.fill();
+    
+    // 肚皮
+    ctx.fillStyle = '#A5D6A7';
+    ctx.beginPath(); ctx.ellipse(0,s*0.15,s*0.5,s*0.4,0,0,Math.PI*2); ctx.fill();
+    
+    // 眼睛
+    var ex = s*0.35, ey = -s*0.35;
+    ctx.fillStyle = '#FFF9C4';
+    ctx.beginPath(); ctx.arc(-ex,ey,7,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex,ey,7,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#2E7D32'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(-ex,ey,7,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex,ey,7,0,Math.PI*2); ctx.stroke();
+    // 瞳孔
+    ctx.fillStyle = '#1B5E20';
+    ctx.beginPath(); ctx.arc(-ex+1,ey,3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex+1,ey,3,0,Math.PI*2); ctx.fill();
+    // 高光
+    ctx.fillStyle = 'white';
+    ctx.beginPath(); ctx.arc(-ex-0.5,ey-1.5,1.5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex-0.5,ey-1.5,1.5,0,Math.PI*2); ctx.fill();
+    
+    // 嘴巴
+    ctx.strokeStyle = '#2E7D32'; ctx.lineWidth = 1.5;
+    if (G.frogJumping) {
+        ctx.beginPath(); ctx.arc(0,s*0.05,6,0.1*Math.PI,0.9*Math.PI); ctx.stroke();
+    } else {
+        ctx.beginPath(); ctx.arc(0,s*0.1,5,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+    }
+    
+    // 腮红
+    ctx.fillStyle = 'rgba(244,67,54,0.15)';
+    ctx.beginPath(); ctx.ellipse(-s*0.55,s*0.05,5,3,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(s*0.55,s*0.05,5,3,0,0,Math.PI*2); ctx.fill();
+    
+    ctx.restore();
+}
+
+function roundRect(x,y,w,h,r) {
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+    ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+    ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+    ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y);
+    ctx.closePath();
+}
+
+// ===== UI更新 =====
+function updateUI() {
+    $('score').textContent = G.score;
+    $('level').textContent = G.level;
+    var hearts = '';
+    for (var i = 0; i < G.lives; i++) hearts += '❤️';
+    for (var i = G.lives; i < 3; i++) hearts += '🖤';
+    $('lives').textContent = hearts;
+}
+
+function gameOver() {
+    G.state = 'gameover';
+    $('final-score').textContent = G.score;
+    $('final-crossings').textContent = G.crossings;
+    $('final-combo').textContent = G.maxCombo;
+    $('end-screen').style.display = 'flex';
+}
+
+// ===== 主循环 =====
+var lastTime = 0;
+function loop(time) {
+    var dt = Math.min((time - lastTime) / 1000, 0.05);
+    lastTime = time;
+    G.time += dt;
+    
+    if (G.state === 'playing' || G.state === 'dead') {
+        var cfg = LEVELS[G.diff];
+        
+        // 移动平台
+        for (var i = 0; i < G.platforms.length; i++) {
+            var p = G.platforms[i];
+            p.x += p.speed * dt * 60;
+            if (p.direction > 0 && p.x > G.W + 20) p.x = -p.width - 20;
+            if (p.direction < 0 && p.x < -p.width - 20) p.x = G.W + 20;
+        }
+        
+        // 如果目标平台快出屏了，自动换目标
+        if (!G.frogJumping && G.targetPlatform && G.state === 'playing') {
+            var tp = G.targetPlatform;
+            if (tp.x < -tp.width * 0.5 || tp.x > G.W + tp.width * 0.5) {
+                pickTarget();
+            }
+        }
+        
+        // 青蛙跳跃
+        updateJump(dt);
+        
+        // 青蛙在平台上随平台移动
+        if (!G.frogJumping && G.onPlatform && G.state === 'playing') {
+            G.frogX += G.onPlatform.speed * dt * 60;
+            G.frogY = rowToY(G.frogRow);
+            if (G.frogX < -30 || G.frogX > G.W + 30) frogFall();
+        }
+        
+        // 死亡恢复
+        if (G.frogDead) {
+            G.frogDeadTimer -= dt;
+            if (G.frogDeadTimer <= 0 && G.lives > 0) {
+                G.frogDead = false;
+                G.frogRow = -1; G.frogX = G.W/2; G.frogY = rowToY(-1); G.frogDrawY = G.frogY;
+                G.onPlatform = null;
+                pickTarget();
+            }
+        }
+        
+        updateParticles(dt);
+        updateTexts(dt);
+        draw();
+    }
+    
+    requestAnimationFrame(loop);
+}
+
+// ===== 难度选择 =====
+document.querySelectorAll('.diff-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+        document.querySelectorAll('.diff-btn').forEach(function(b){ b.classList.remove('active'); });
+        btn.classList.add('active');
+        G.diff = btn.dataset.diff;
+    });
+});
+
+// ===== 启动 =====
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
